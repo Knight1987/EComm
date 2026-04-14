@@ -1,0 +1,136 @@
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Your_password123"
+    ports:
+      - "1433:1433"
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  identity:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        PROJECT: src/Services/ECommerce.Identity.Api/ECommerce.Identity.Api.csproj
+        APP_DLL: ECommerce.Identity.Api.dll
+    restart: on-failure
+    ports:
+      - "5101:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__IdentityDatabase: "Server=sql,1433;Database=ECommerceIdentity;User Id=sa;Password=Your_password123;TrustServerCertificate=True;MultipleActiveResultSets=true"
+      Jwt__SigningKey: "DOCKER_DEVELOPMENT_SIGNING_KEY_CHANGE_ME_32_CHARS_MIN__"
+    depends_on:
+      - sql
+
+  catalog:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        PROJECT: src/Services/ECommerce.Catalog.Api/ECommerce.Catalog.Api.csproj
+        APP_DLL: ECommerce.Catalog.Api.dll
+    restart: on-failure
+    ports:
+      - "5102:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__CatalogDatabase: "Server=sql,1433;Database=ECommerceCatalog;User Id=sa;Password=Your_password123;TrustServerCertificate=True;MultipleActiveResultSets=true"
+      Catalog__InternalApiKey: "dev-internal-catalog-key-change-me"
+    depends_on:
+      - sql
+
+  orders:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        PROJECT: src/Services/ECommerce.Orders.Api/ECommerce.Orders.Api.csproj
+        APP_DLL: ECommerce.Orders.Api.dll
+    restart: on-failure
+    ports:
+      - "5103:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__OrdersDatabase: "Server=sql,1433;Database=ECommerceOrders;User Id=sa;Password=Your_password123;TrustServerCertificate=True;MultipleActiveResultSets=true"
+      Jwt__SigningKey: "DOCKER_DEVELOPMENT_SIGNING_KEY_CHANGE_ME_32_CHARS_MIN__"
+      Catalog__BaseUrl: "http://catalog:8080"
+      Catalog__InternalApiKey: "dev-internal-catalog-key-change-me"
+      Orders__InternalApiKey: "dev-internal-orders-key-change-me"
+      Analytics__BaseUrl: "http://analytics:8080"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+      Cors__Origins__0: "http://localhost:4200"
+      Cors__Origins__1: "http://localhost:8080"
+    depends_on:
+      - sql
+      - rabbitmq
+      - catalog
+      - analytics
+
+  analytics:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        PROJECT: src/Services/ECommerce.Analytics.Api/ECommerce.Analytics.Api.csproj
+        APP_DLL: ECommerce.Analytics.Api.dll
+    restart: on-failure
+    ports:
+      - "5104:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__AnalyticsDatabase: "Server=sql,1433;Database=ECommerceAnalytics;User Id=sa;Password=Your_password123;TrustServerCertificate=True;MultipleActiveResultSets=true"
+    depends_on:
+      - sql
+
+  fulfillment-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+      args:
+        PROJECT: src/Workers/ECommerce.Fulfillment.Worker/ECommerce.Fulfillment.Worker.csproj
+        APP_DLL: ECommerce.Fulfillment.Worker.dll
+    restart: on-failure
+    environment:
+      Orders__BaseUrl: "http://orders:8080"
+      Orders__InternalApiKey: "dev-internal-orders-key-change-me"
+      Catalog__BaseUrl: "http://catalog:8080"
+      Catalog__InternalApiKey: "dev-internal-catalog-key-change-me"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    depends_on:
+      - rabbitmq
+      - orders
+      - catalog
+
+  gateway:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        PROJECT: src/Gateway/ECommerce.Gateway/ECommerce.Gateway.csproj
+        APP_DLL: ECommerce.Gateway.dll
+    restart: on-failure
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ReverseProxy__Clusters__identity__Destinations__d1__Address: "http://identity:8080/"
+      ReverseProxy__Clusters__catalog__Destinations__d1__Address: "http://catalog:8080/"
+      ReverseProxy__Clusters__orders__Destinations__d1__Address: "http://orders:8080/"
+      ReverseProxy__Clusters__analytics__Destinations__d1__Address: "http://analytics:8080/"
+    depends_on:
+      - identity
+      - catalog
+      - orders
+      - analytics
